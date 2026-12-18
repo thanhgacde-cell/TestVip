@@ -1,4 +1,4 @@
--- TGAIL THAIMOD FREE PVP (Nâng cấp: Silent Aim/Buddy, Speed Fix, Radar Box/Line/ESP, Fix Lag, Macro)
+-- TGAIL THAIMOD FREE PVP (Bản sạch — tránh cụt dòng trên mobile)
 local CFG = {
 	TITLE = "TGAIL THAIMOD FREE PVP",
 	KEY = "THAIMOD_FREEPVP",
@@ -18,14 +18,13 @@ local Lighting = game:GetService("Lighting")
 local Workspace = game:GetService("Workspace")
 
 local LP = Players.LocalPlayer
-while not LP do
-	task.wait(0.2)
+if not LP then
+	Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
 	LP = Players.LocalPlayer
 end
 
 local VIM = nil
 pcall(function() VIM = game:GetService("VirtualInputManager") end)
-local HAS_DRAWING = (Drawing and Drawing.new) ~= nil
 
 local State = {
 	Radar = true,
@@ -33,7 +32,7 @@ local State = {
 	ESP_Box = false,
 	ESP_Line = false,
 	SilentAim = true,
-	BuddyOnly = true, -- Ưu tiên khi cầm súng/Buddy/đạn tầm xa; tắt nếu muốn áp mọi vũ khí
+	BuddyOnly = true,
 	AimFOV = 220,
 	ShowFOV = true,
 	AimRange = 550,
@@ -63,18 +62,23 @@ end
 
 local function MountGui(gui)
 	local ok = false
-	if gethui then ok = pcall(function() gui.Parent = gethui() end) end
-	if not ok then ok = pcall(function() gui.Parent = game:GetService("CoreGui") end) end
-	if not ok then
-		pcall(function()
-			local pg = LP:FindFirstChildOfClass("PlayerGui") or LP:WaitForChild("PlayerGui", 5)
+	pcall(function()
+		local pg = LP:FindFirstChildOfClass("PlayerGui") or LP:WaitForChild("PlayerGui", 4)
+		if pg then
 			gui.Parent = pg
-		end)
+			ok = true
+		end
+	end)
+	if not ok and gethui then
+		ok = pcall(function() gui.Parent = gethui() end)
+	end
+	if not ok then
+		pcall(function() gui.Parent = game:GetService("CoreGui") end)
 	end
 end
 
 local function ClearOld()
-	local roots = { game:GetService("CoreGui"), LP:FindFirstChildOfClass("PlayerGui") }
+	local roots = { LP:FindFirstChildOfClass("PlayerGui"), game:GetService("CoreGui") }
 	if gethui then pcall(function() table.insert(roots, gethui()) end) end
 	for _, r in ipairs(roots) do
 		if r then
@@ -115,7 +119,6 @@ local function GetEnemy(maxDist)
 	local char = LP.Character
 	local myRoot = char and char:FindFirstChild("HumanoidRootPart")
 	if not myRoot then return nil, math.huge, nil end
-
 	local bestPlr, bestDist, bestRoot = nil, maxDist or math.huge, nil
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr ~= LP and plr.Character then
@@ -145,10 +148,8 @@ local function GetSilentTarget()
 	local cam = Workspace.CurrentCamera
 	local myRoot = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
 	if not (cam and myRoot) then return nil end
-
 	local center = Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5)
 	local bestPart, bestScore = nil, math.huge
-
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr ~= LP and plr.Character then
 			local hum = plr.Character:FindFirstChildOfClass("Humanoid")
@@ -163,8 +164,7 @@ local function GetSilentTarget()
 						if d2D <= State.AimFOV then
 							local score = d2D + (dist3D * 0.15)
 							if score < bestScore then
-								bestScore = score
-								bestPart = head
+								bestScore, bestPart = score, head
 							end
 						end
 					end
@@ -175,23 +175,21 @@ local function GetSilentTarget()
 	return bestPart
 end
 
--- Hook Silent Aim (nếu executor hỗ trợ hookmetamethod)
-pcall(function()
-	if not hookmetamethod then return end
-	local mouse = LP:GetMouse()
-	local oldIndex
-	oldIndex = hookmetamethod(game, "__index", function(self, k)
-		if not checkcaller() and State.SilentAim and self == mouse then
-			local target = GetSilentTarget()
-			if target then
-				if k == "Hit" then
-					return target.CFrame
-				elseif k == "Target" then
-					return target
+task.spawn(function()
+	pcall(function()
+		if not hookmetamethod or not checkcaller then return end
+		local mouse = LP:GetMouse()
+		local oldIndex
+		oldIndex = hookmetamethod(game, "__index", function(self, k)
+			if not checkcaller() and State.SilentAim and self == mouse then
+				local target = GetSilentTarget()
+				if target then
+					if k == "Hit" then return target.CFrame end
+					if k == "Target" then return target end
 				end
 			end
-		end
-		return oldIndex(self, k)
+			return oldIndex(self, k)
+		end)
 	end)
 end)
 
@@ -208,30 +206,17 @@ end
 
 local function ApplyFixLag(enable)
 	pcall(function()
-		if enable then
-			Lighting.GlobalShadows = false
-			Lighting.FogEnd = 9e9
-			for _, v in ipairs(Lighting:GetChildren()) do
-				if v:IsA("PostEffect") or v:IsA("Atmosphere") then
-					pcall(function() v.Enabled = false end)
-				end
+		Lighting.GlobalShadows = not enable
+		if enable then Lighting.FogEnd = 9e9 end
+		for _, obj in ipairs(Workspace:GetDescendants()) do
+			if obj:IsA("BasePart") and enable then
+				obj.Material = Enum.Material.SmoothPlastic
+				obj.Reflectance = 0
+			elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") then
+				obj.Enabled = not enable
 			end
-			for _, obj in ipairs(Workspace:GetDescendants()) do
-				if obj:IsA("BasePart") then
-					obj.Material = Enum.Material.SmoothPlastic
-					obj.Reflectance = 0
-				elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") then
-					obj.Enabled = false
-				end
-			end
-			if settings and settings().Rendering then
-				settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
-			end
-			Notify("Fix Lag", "Đã giảm đồ họa để tối ưu FPS")
-		else
-			Lighting.GlobalShadows = true
-			Notify("Fix Lag", "Đã bật lại đổ bóng cơ bản")
 		end
+		Notify("Fix Lag", enable and "Đã giảm đồ họa" or "Đã bật lại đổ bóng")
 	end)
 end
 
@@ -261,55 +246,15 @@ local function EquipSlot(slotName)
 	if target then pcall(function() hum:EquipTool(target) end) end
 end
 
--- Drawing FOV + Box + Line
-local fovCircle = nil
-local espDrawings = {}
-if HAS_DRAWING then
-	pcall(function()
+local fovCircle, espDrawings = nil, {}
+pcall(function()
+	if Drawing and Drawing.new then
 		fovCircle = Drawing.new("Circle")
 		fovCircle.Thickness = 1.6
 		fovCircle.NumSides = 64
 		fovCircle.Filled = false
 		fovCircle.Color = CFG.GOLD
-		fovCircle.Transparency = 0.85
 		fovCircle.Visible = false
-	end)
-end
-
-local function GetOrCreateDrawing(plr)
-	if not HAS_DRAWING then return nil end
-	if espDrawings[plr] then return espDrawings[plr] end
-	local box = Drawing.new("Square")
-	box.Thickness = 1.6
-	box.Filled = false
-	box.Color = CFG.RED
-	box.Visible = false
-
-	local line = Drawing.new("Line")
-	line.Thickness = 1.5
-	line.Color = CFG.GOLD
-	line.Visible = false
-
-	espDrawings[plr] = { Box = box, Line = line }
-	return espDrawings[plr]
-end
-
-local function HideAllDrawings()
-	if fovCircle then fovCircle.Visible = false end
-	for _, d in pairs(espDrawings) do
-		pcall(function()
-			d.Box.Visible = false
-			d.Line.Visible = false
-		end)
-	end
-end
-
-Players.PlayerRemoving:Connect(function(plr)
-	local d = espDrawings[plr]
-	if d then
-		pcall(function() d.Box:Remove() end)
-		pcall(function() d.Line:Remove() end)
-		espDrawings[plr] = nil
 	end
 end)
 
@@ -319,9 +264,11 @@ local function UpdateVisuals()
 	local center = Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5)
 
 	if fovCircle then
-		fovCircle.Position = center
-		fovCircle.Radius = State.AimFOV
-		fovCircle.Visible = State.SilentAim and State.ShowFOV
+		pcall(function()
+			fovCircle.Position = center
+			fovCircle.Radius = State.AimFOV
+			fovCircle.Visible = State.SilentAim and State.ShowFOV
+		end)
 	end
 
 	local myRoot = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
@@ -332,7 +279,6 @@ local function UpdateVisuals()
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			local valid = char and hrp and hum and hum.Health > 0
 
-			-- Highlight + Tag
 			local hl = char and char:FindFirstChild("TGAIL_HL")
 			local bb = hrp and hrp:FindFirstChild("TGAIL_BB")
 			if State.ESP_Highlight and valid then
@@ -368,48 +314,45 @@ local function UpdateVisuals()
 				if bb then pcall(function() bb:Destroy() end) end
 			end
 
-			-- Box & Line
-			local dObj = GetOrCreateDrawing(plr)
-			if dObj then
-				if valid and (State.ESP_Box or State.ESP_Line) then
-					local pos, onScreen = cam:WorldToViewportPoint(hrp.Position)
-					if onScreen then
-						if State.ESP_Line then
+			if Drawing and Drawing.new then
+				pcall(function()
+					local dObj = espDrawings[plr]
+					if not dObj then
+						local box = Drawing.new("Square")
+						box.Thickness = 1.6; box.Filled = false; box.Color = CFG.RED; box.Visible = false
+						local line = Drawing.new("Line")
+						line.Thickness = 1.5; line.Color = CFG.GOLD; line.Visible = false
+						dObj = { Box = box, Line = line }
+						espDrawings[plr] = dObj
+					end
+					if valid and (State.ESP_Box or State.ESP_Line) then
+						local pos, onScreen = cam:WorldToViewportPoint(hrp.Position)
+						if onScreen then
 							dObj.Line.From = Vector2.new(center.X, cam.ViewportSize.Y)
 							dObj.Line.To = Vector2.new(pos.X, pos.Y)
-							dObj.Line.Visible = true
-						else
-							dObj.Line.Visible = false
-						end
-						if State.ESP_Box then
+							dObj.Line.Visible = State.ESP_Line
 							local scale = math.clamp(1800 / math.max(pos.Z, 1), 18, 120)
 							dObj.Box.Size = Vector2.new(scale * 0.72, scale)
 							dObj.Box.Position = Vector2.new(pos.X - (scale * 0.36), pos.Y - (scale * 0.5))
-							dObj.Box.Visible = true
+							dObj.Box.Visible = State.ESP_Box
 						else
-							dObj.Box.Visible = false
+							dObj.Box.Visible = false; dObj.Line.Visible = false
 						end
 					else
-						dObj.Box.Visible = false
-						dObj.Line.Visible = false
+						dObj.Box.Visible = false; dObj.Line.Visible = false
 					end
-				else
-					dObj.Box.Visible = false
-					dObj.Line.Visible = false
-				end
+				end)
 			end
 		end
 	end
 end
 
--- Chạy nhanh thật sự (WalkSpeed + CFrame nudge nhẹ theo MoveDirection)
 RunService.Heartbeat:Connect(function(dt)
 	pcall(function()
 		local char = LP.Character
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")
 		if not (hum and hrp) then return end
-
 		if State.SpeedOn then
 			hum.WalkSpeed = State.WalkSpeed
 			local dir = hum.MoveDirection
@@ -436,9 +379,7 @@ task.spawn(function()
 			local tool = LP.Character and LP.Character:FindFirstChildOfClass("Tool")
 			if tool then
 				local _, d = GetEnemy(State.AttackRange)
-				if d <= State.AttackRange then
-					pcall(function() tool:Activate() end)
-				end
+				if d <= State.AttackRange then pcall(function() tool:Activate() end) end
 			end
 		end
 	end
@@ -481,8 +422,7 @@ local function OpenMenu()
 	toggleBtn.Parent = btnGui
 	Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(1, 0)
 	local bStroke = Instance.new("UIStroke", toggleBtn)
-	bStroke.Color = CFG.GOLD
-	bStroke.Thickness = 2
+	bStroke.Color = CFG.GOLD; bStroke.Thickness = 2
 	MakeDraggable(toggleBtn)
 
 	local gui = Instance.new("ScreenGui")
@@ -491,89 +431,48 @@ local function OpenMenu()
 	MountGui(gui)
 
 	local frame = Instance.new("Frame")
-	frame.Size = UDim2.new(0, 430, 0, 355)
-	frame.Position = UDim2.new(0.5, -215, 0.5, -177)
+	frame.Size = UDim2.new(0, 420, 0, 345)
+	frame.Position = UDim2.new(0.5, -210, 0.5, -172)
 	frame.BackgroundColor3 = CFG.BG
 	frame.Parent = gui
 	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 14)
 	local fStroke = Instance.new("UIStroke", frame)
-	fStroke.Color = CFG.GOLD
-	fStroke.Thickness = 2
+	fStroke.Color = CFG.GOLD; fStroke.Thickness = 2
 	MakeDraggable(frame)
 
-	toggleBtn.MouseButton1Click:Connect(function()
-		frame.Visible = not frame.Visible
-	end)
+	toggleBtn.MouseButton1Click:Connect(function() frame.Visible = not frame.Visible end)
 
 	local title = Instance.new("TextLabel")
-	title.Size = UDim2.new(1, -20, 0, 28)
-	title.Position = UDim2.new(0, 10, 0, 6)
-	title.BackgroundTransparency = 1
-	title.Text = CFG.TITLE
-	title.TextColor3 = CFG.GOLD
-	title.Font = Enum.Font.GothamBold
-	title.TextSize = 15
-	title.TextXAlignment = Enum.TextXAlignment.Left
-	title.Parent = frame
+	title.Size = UDim2.new(1, -20, 0, 28); title.Position = UDim2.new(0, 10, 0, 6)
+	title.BackgroundTransparency = 1; title.Text = CFG.TITLE; title.TextColor3 = CFG.GOLD
+	title.Font = Enum.Font.GothamBold; title.TextSize = 15; title.TextXAlignment = Enum.TextXAlignment.Left; title.Parent = frame
 
 	local info = Instance.new("TextLabel")
-	info.Size = UDim2.new(1, -20, 0, 18)
-	info.Position = UDim2.new(0, 10, 0, 30)
-	info.BackgroundTransparency = 1
-	info.Text = "Key: " .. CFG.KEY .. " | Zalo: " .. CFG.ZALO
-	info.TextColor3 = CFG.TEXT
-	info.Font = Enum.Font.Gotham
-	info.TextSize = 11
-	info.TextXAlignment = Enum.TextXAlignment.Left
-	info.Parent = frame
+	info.Size = UDim2.new(1, -20, 0, 18); info.Position = UDim2.new(0, 10, 0, 30)
+	info.BackgroundTransparency = 1; info.Text = "Key: " .. CFG.KEY .. " | Zalo: " .. CFG.ZALO; info.TextColor3 = CFG.TEXT
+	info.Font = Enum.Font.Gotham; info.TextSize = 11; info.TextXAlignment = Enum.TextXAlignment.Left; info.Parent = frame
 
 	local t1 = Instance.new("TextButton")
-	t1.Size = UDim2.new(0.48, -10, 0, 30)
-	t1.Position = UDim2.new(0, 10, 0, 52)
-	t1.BackgroundColor3 = CFG.RED
-	t1.TextColor3 = CFG.TEXT
-	t1.Font = Enum.Font.GothamBold
-	t1.TextSize = 12
-	t1.Text = "1. CHỨC NĂNG"
-	t1.Parent = frame
+	t1.Size = UDim2.new(0.48, -10, 0, 30); t1.Position = UDim2.new(0, 10, 0, 52)
+	t1.BackgroundColor3 = CFG.RED; t1.TextColor3 = CFG.TEXT; t1.Font = Enum.Font.GothamBold; t1.TextSize = 12; t1.Text = "1. CHỨC NĂNG"; t1.Parent = frame
 	Instance.new("UICorner", t1).CornerRadius = UDim.new(0, 8)
 
 	local t2 = Instance.new("TextButton")
-	t2.Size = UDim2.new(0.48, -10, 0, 30)
-	t2.Position = UDim2.new(0.52, 0, 0, 52)
-	t2.BackgroundColor3 = CFG.PANEL
-	t2.TextColor3 = CFG.GOLD
-	t2.Font = Enum.Font.GothamBold
-	t2.TextSize = 12
-	t2.Text = "2. MACRO CHIÊU"
-	t2.Parent = frame
+	t2.Size = UDim2.new(0.48, -10, 0, 30); t2.Position = UDim2.new(0.52, 0, 0, 52)
+	t2.BackgroundColor3 = CFG.PANEL; t2.TextColor3 = CFG.GOLD; t2.Font = Enum.Font.GothamBold; t2.TextSize = 12; t2.Text = "2. MACRO CHIÊU"; t2.Parent = frame
 	Instance.new("UICorner", t2).CornerRadius = UDim.new(0, 8)
 
 	local p1 = Instance.new("ScrollingFrame")
-	p1.Size = UDim2.new(1, -20, 1, -92)
-	p1.Position = UDim2.new(0, 10, 0, 88)
-	p1.BackgroundTransparency = 1
-	p1.ScrollBarThickness = 4
-	p1.CanvasSize = UDim2.new(0, 0, 0, 620)
-	p1.Parent = frame
+	p1.Size = UDim2.new(1, -20, 1, -92); p1.Position = UDim2.new(0, 10, 0, 88)
+	p1.BackgroundTransparency = 1; p1.ScrollBarThickness = 4; p1.CanvasSize = UDim2.new(0, 0, 0, 560); p1.Parent = frame
 
 	local p2 = Instance.new("ScrollingFrame")
-	p2.Size = p1.Size
-	p2.Position = p1.Position
-	p2.BackgroundTransparency = 1
-	p2.ScrollBarThickness = 4
-	p2.CanvasSize = UDim2.new(0, 0, 0, 290)
-	p2.Visible = false
-	p2.Parent = frame
+	p2.Size = p1.Size; p2.Position = p1.Position; p2.BackgroundTransparency = 1; p2.ScrollBarThickness = 4; p2.CanvasSize = UDim2.new(0, 0, 0, 220); p2.Visible = false; p2.Parent = frame
 
 	local function AddToggle(parent, y, text, getFn, setFn, onChange)
 		local b = Instance.new("TextButton")
-		b.Size = UDim2.new(1, -6, 0, 32)
-		b.Position = UDim2.new(0, 0, 0, y)
-		b.Font = Enum.Font.GothamBold
-		b.TextSize = 12
-		b.TextColor3 = CFG.TEXT
-		b.Parent = parent
+		b.Size = UDim2.new(1, -6, 0, 32); b.Position = UDim2.new(0, 0, 0, y)
+		b.Font = Enum.Font.GothamBold; b.TextSize = 12; b.TextColor3 = CFG.TEXT; b.Parent = parent
 		Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
 		local function draw()
 			local on = getFn()
@@ -582,24 +481,17 @@ local function OpenMenu()
 		end
 		draw()
 		b.MouseButton1Click:Connect(function()
-			local nv = not getFn()
-			setFn(nv)
-			draw()
+			local nv = not getFn(); setFn(nv); draw()
 			if onChange then onChange(nv) end
 		end)
 	end
 
 	local function AddNum(parent, y, label, getFn, setFn)
 		local box = Instance.new("TextBox")
-		box.Size = UDim2.new(1, -6, 0, 30)
-		box.Position = UDim2.new(0, 0, 0, y)
-		box.BackgroundColor3 = Color3.fromRGB(18, 6, 9)
-		box.TextColor3 = CFG.GOLD
-		box.Font = Enum.Font.GothamBold
-		box.TextSize = 12
-		box.ClearTextOnFocus = false
-		box.Text = label .. ": " .. tostring(getFn())
-		box.Parent = parent
+		box.Size = UDim2.new(1, -6, 0, 30); box.Position = UDim2.new(0, 0, 0, y)
+		box.BackgroundColor3 = Color3.fromRGB(18, 6, 9); box.TextColor3 = CFG.GOLD
+		box.Font = Enum.Font.GothamBold; box.TextSize = 12; box.ClearTextOnFocus = false
+		box.Text = label .. ": " .. tostring(getFn()); box.Parent = parent
 		Instance.new("UICorner", box).CornerRadius = UDim.new(0, 8)
 		box.FocusLost:Connect(function()
 			local n = tonumber(box.Text:match("[%d%.]+"))
@@ -612,21 +504,15 @@ local function OpenMenu()
 	AddToggle(p1, 36, "Chỉ áp Buddy / Súng", function() return State.BuddyOnly end, function(v) State.BuddyOnly = v end)
 	AddToggle(p1, 72, "Hiện vòng FOV", function() return State.ShowFOV end, function(v) State.ShowFOV = v end)
 	AddNum(p1, 108, "Bán kính FOV", function() return State.AimFOV end, function(v) State.AimFOV = math.clamp(v, 50, 600) end)
-
 	AddToggle(p1, 144, "ESP Highlight + Tag", function() return State.ESP_Highlight end, function(v) State.ESP_Highlight = v end)
 	AddToggle(p1, 180, "Định vị Box (Khung)", function() return State.ESP_Box end, function(v) State.ESP_Box = v end)
 	AddToggle(p1, 216, "Định vị Line (Tia nối)", function() return State.ESP_Line end, function(v) State.ESP_Line = v end)
 	AddToggle(p1, 252, "Đánh nhanh phạm vi", function() return State.FastAttack end, function(v) State.FastAttack = v end)
 
 	local tele = Instance.new("TextButton")
-	tele.Size = UDim2.new(1, -6, 0, 32)
-	tele.Position = UDim2.new(0, 0, 0, 288)
-	tele.BackgroundColor3 = CFG.GOLD
-	tele.TextColor3 = CFG.BG
-	tele.Font = Enum.Font.GothamBold
-	tele.TextSize = 12
-	tele.Text = "Tele lại địch gần nhất"
-	tele.Parent = p1
+	tele.Size = UDim2.new(1, -6, 0, 32); tele.Position = UDim2.new(0, 0, 0, 288)
+	tele.BackgroundColor3 = CFG.GOLD; tele.TextColor3 = CFG.BG; tele.Font = Enum.Font.GothamBold; tele.TextSize = 12
+	tele.Text = "Tele lại địch gần nhất"; tele.Parent = p1
 	Instance.new("UICorner", tele).CornerRadius = UDim.new(0, 8)
 	tele.MouseButton1Click:Connect(TeleEnemy)
 
@@ -637,15 +523,9 @@ local function OpenMenu()
 	AddToggle(p1, 464, "Fix Lag / Giảm đồ họa", function() return State.FixLag end, function(v) State.FixLag = v end, ApplyFixLag)
 
 	local radarLbl = Instance.new("TextLabel")
-	radarLbl.Size = UDim2.new(1, -6, 0, 74)
-	radarLbl.Position = UDim2.new(0, 0, 0, 504)
-	radarLbl.BackgroundColor3 = CFG.PANEL
-	radarLbl.TextColor3 = CFG.GOLD
-	radarLbl.Font = Enum.Font.GothamBold
-	radarLbl.TextSize = 11
-	radarLbl.TextWrapped = true
-	radarLbl.Text = "Đang quét..."
-	radarLbl.Parent = p1
+	radarLbl.Size = UDim2.new(1, -6, 0, 56); radarLbl.Position = UDim2.new(0, 0, 0, 500)
+	radarLbl.BackgroundColor3 = CFG.PANEL; radarLbl.TextColor3 = CFG.GOLD; radarLbl.Font = Enum.Font.GothamBold; radarLbl.TextSize = 11
+	radarLbl.TextWrapped = true; radarLbl.Text = "Đang quét..."; radarLbl.Parent = p1
 	Instance.new("UICorner", radarLbl).CornerRadius = UDim.new(0, 8)
 
 	AddToggle(p2, 0, "Macro Trái -> Kiếm -> Súng", function() return State.MacroOn end, function(v) State.MacroOn = v end)
@@ -653,68 +533,34 @@ local function OpenMenu()
 	AddNum(p2, 74, "Slot Kiếm (1-9)", function() return State.Hotbar.Sword end, function(v) State.Hotbar.Sword = math.clamp(math.floor(v), 1, 9) end)
 	AddNum(p2, 108, "Slot Súng (1-9)", function() return State.Hotbar.Gun end, function(v) State.Hotbar.Gun = math.clamp(math.floor(v), 1, 9) end)
 
-	t1.MouseButton1Click:Connect(function()
-		p1.Visible = true; p2.Visible = false
-		t1.BackgroundColor3 = CFG.RED; t2.BackgroundColor3 = CFG.PANEL
-	end)
-	t2.MouseButton1Click:Connect(function()
-		p1.Visible = false; p2.Visible = true
-		t2.BackgroundColor3 = CFG.RED; t1.BackgroundColor3 = CFG.PANEL
-	end)
+	t1.MouseButton1Click:Connect(function() p1.Visible = true; p2.Visible = false; t1.BackgroundColor3 = CFG.RED; t2.BackgroundColor3 = CFG.PANEL end)
+	t2.MouseButton1Click:Connect(function() p1.Visible = false; p2.Visible = true; t2.BackgroundColor3 = CFG.RED; t1.BackgroundColor3 = CFG.PANEL end)
 
 	task.spawn(function()
 		while gui.Parent do
+ent do
 			local run = os.time() - State.Started
+			local plr, d = GetEnemy(3000)
 			info.Text = string.format("Chạy: %02d:%02d | Key: %s", math.floor(run / 60), run % 60, CFG.KEY)
-			if State.Radar then
-				local myRoot = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-				local list = {}
-				for _, plr in ipairs(Players:GetPlayers()) do
-					if plr ~= LP and plr.Character then
-						local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
-						local hum = plr.Character:FindFirstChildOfClass("Humanoid")
-						if hrp and hum and hum.Health > 0 and myRoot then
-							table.insert(list, { name = plr.DisplayName, d = math.floor((hrp.Position - myRoot.Position).Magnitude) })
-						end
-					end
-				end
-				table.sort(list, function(a, b) return a.d < b.d end)
-				if #list == 0 then
-					radarLbl.Text = "Không có địch xung quanh"
-				else
-					local lines = {}
-					for i = 1, math.min(3, #list) do
-						table.insert(lines, string.format("%d. %s (%dm)", i, list[i].name, list[i].d))
-					end
-					radarLbl.Text = table.concat(lines, "\n")
-				end
-			else
-				radarLbl.Text = "Radar: TẮT"
-			end
+			radarLbl.Text = State.Radar and (plr and string.format("Địch: %s (%dm)", plr.DisplayName, math.floor(d)) or "Không có địch") or "Radar: TẮT"
 			task.wait(1)
 		end
 	end)
 end
 
--- Vòng tròn xoay load rồi mở menu
-ClearOld()
-HideAllDrawings()
 local loadGui = Instance.new("ScreenGui")
 loadGui.Name = "TGAIL_PVP_LOAD"
 MountGui(loadGui)
-
 local ring = Instance.new("Frame")
-ring.Size = UDim2.new(0, 68, 0, 68)
-ring.Position = UDim2.new(0.5, -34, 0.5, -34)
-ring.BackgroundColor3 = CFG.BG
-ring.Parent = loadGui
+ring.Size = UDim2.new(0, 64, 0, 64); ring.Position = UDim2.new(0.5, -32, 0.5, -32)
+ring.BackgroundColor3 = CFG.BG; ring.Parent = loadGui
 Instance.new("UICorner", ring).CornerRadius = UDim.new(1, 0)
-local st = Instance.new("UIStroke", ring)
-st.Color = CFG.GOLD
-st.Thickness = 4
+local st = Instance.new("UIStroke", ring); st.Color = CFG.GOLD; st.Thickness = 4
+local conn = RunService.RenderStepped:Connect(function(dt) ring.Rotation = (ring.Rotation + dt * 360) % 360 end)
 
-local conn = RunService.RenderStepped:Connect(function(dt)
-	ring.Rotation = (ring.Rotation + dt * 360) % 360
+task.delay(0.45, function()
+	pcall(function() conn:Disconnect() end)
+	pcall(function() loadGui:Destroy() end)
+	local ok, err = pcall(OpenMenu)
+	if not ok then warn("[TGAIL OpenMenu] " .. tostring(err)) end
 end)
-
-task
