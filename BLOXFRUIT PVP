@@ -1,0 +1,853 @@
+-- TGAIL THAIMOD FREE PVP (Phần 1/2 — Cấu hình, Radar, Silent Aim, ESP, Speed/Jump, Fix Lag)
+local API_CONFIG = {
+	HUB_NAME = "TGAIL THAIMOD FREE PVP",
+	DEFAULT_KEY = "THAIMOD_FREEPVP",
+	ZALO_PHONE = "0362308018",
+	ZALO_URL = "https://zalo.me/0362308018",
+	COPYRIGHT = "© Thaimod • Zalo: 0362308018",
+}
+
+local PALETTE = {
+	BG_MAIN = Color3.fromRGB(28, 8, 13),
+	CARD_BG = Color3.fromRGB(48, 14, 22),
+	CARD_ALT = Color3.fromRGB(68, 18, 28),
+	INPUT_BG = Color3.fromRGB(18, 6, 9),
+	PRIMARY = Color3.fromRGB(214, 38, 62),
+	SECONDARY = Color3.fromRGB(255, 208, 76),
+	TEXT = Color3.fromRGB(255, 242, 245),
+	TEXT_SOFT = Color3.fromRGB(235, 178, 188),
+}
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local StarterGui = game:GetService("StarterGui")
+local Lighting = game:GetService("Lighting")
+local Workspace = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+if not LocalPlayer then
+	Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
+	LocalPlayer = Players.LocalPlayer
+end
+
+local VirtualInputManager = nil
+pcall(function()
+	VirtualInputManager = game:GetService("VirtualInputManager")
+end)
+
+local State = {
+	Key = API_CONFIG.DEFAULT_KEY,
+	StartedAt = os.time(),
+	Radar = true,
+	SilentAim = true,
+	BuddyOnly = true,
+	ShowFOV = true,
+	AimFOV = 220,
+	AimRange = 550,
+	ESP_Highlight = false,
+	ESP_Box = false,
+	ESP_Line = false,
+	FastAttack = true,
+	AttackRange = 75,
+	SpeedEnabled = false,
+	WalkSpeed = 48,
+	JumpEnabled = false,
+	JumpPower = 95,
+	FixLag = false,
+	MacroEnabled = false,
+	MacroDelay = 0.35,
+	WeaponOrder = { "Fruit", "Sword", "Gun" },
+	Hotbar = { Fruit = 1, Sword = 2, Gun = 3 },
+	Skills = {
+		Fruit = { "Z", "X", "C", "V" },
+		Sword = { "Z", "X" },
+		Gun = { "Z", "X" },
+	},
+}
+
+local function Notify(title, text, duration)
+	pcall(function()
+		StarterGui:SetCore("SendNotification", {
+			Title = title or "Thaimod",
+			Text = text or "",
+			Duration = duration or 3,
+		})
+	end)
+end
+
+local function FormatElapsed(seconds)
+	seconds = math.max(0, math.floor(seconds))
+	local h = math.floor(seconds / 3600)
+	local m = math.floor((seconds % 3600) / 60)
+	local s = seconds % 60
+	return string.format("%02d:%02d:%02d", h, m, s)
+end
+
+local function GetUiParent()
+	local pg = nil
+	pcall(function()
+		pg = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 4)
+	end)
+	if pg then return pg end
+	if gethui then
+		local ok, h = pcall(gethui)
+		if ok and h then return h end
+	end
+	return game:GetService("CoreGui")
+end
+
+local function MountGui(gui, order)
+	gui.ResetOnSpawn = false
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	if order then gui.DisplayOrder = order end
+	local ok = pcall(function() gui.Parent = GetUiParent() end)
+	if not ok then
+		pcall(function() gui.Parent = game:GetService("CoreGui") end)
+	end
+end
+
+local function ClearOldGuis()
+	local names = { "TGAIL_LOAD_GUI", "TGAIL_GEAR_GUI", "TGAIL_MENU_GUI" }
+	local roots = { LocalPlayer:FindFirstChildOfClass("PlayerGui"), game:GetService("CoreGui") }
+	if gethui then
+		pcall(function() table.insert(roots, gethui()) end)
+	end
+	for _, root in ipairs(roots) do
+		if root then
+			for _, name in ipairs(names) do
+				local old = root:FindFirstChild(name)
+				if old then pcall(function() old:Destroy() end) end
+			end
+		end
+	end
+end
+
+local function AddCorner(instance, radius)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, radius)
+	c.Parent = instance
+	return c
+end
+
+local function AddStroke(instance, color, thickness, transparency)
+	local s = Instance.new("UIStroke")
+	s.Color = color or PALETTE.SECONDARY
+	s.Thickness = thickness or 1.5
+	s.Transparency = transparency or 0
+	s.Parent = instance
+	return s
+end
+
+local function MakeDraggable(frame)
+	local dragging = false
+	local dragInput = nil
+	local dragStart = Vector3.zero
+	local startPos = frame.Position
+
+	frame.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = frame.Position
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end)
+		end
+	end)
+
+	frame.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			dragInput = input
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging and input == dragInput then
+			local delta = input.Position - dragStart
+			frame.Position = UDim2.new(
+				startPos.X.Scale,
+				startPos.X.Offset + delta.X,
+				startPos.Y.Scale,
+				startPos.Y.Offset + delta.Y
+			)
+		end
+	end)
+end
+
+local function GetCharacterParts(plr)
+	local char = plr and plr.Character
+	if not char then return nil, nil, nil end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local hrp = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso")
+	if not hum or hum.Health <= 0 or not hrp then return nil, nil, nil end
+	return char, hum, hrp
+end
+
+local function GetNearestEnemy(maxDist)
+	local _, _, myHrp = GetCharacterParts(LocalPlayer)
+	if not myHrp then return nil, math.huge, nil end
+
+	local bestPlr, bestDist, bestHrp = nil, maxDist or math.huge, nil
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer then
+			local _, _, hrp = GetCharacterParts(plr)
+			if hrp then
+				local dist = (hrp.Position - myHrp.Position).Magnitude
+				if dist < bestDist then
+					bestDist = dist
+					bestPlr = plr
+					bestHrp = hrp
+				end
+			end
+		end
+	end
+	return bestPlr, bestDist, bestHrp
+end
+
+local function IsHoldingBuddyOrGun()
+	if not State.BuddyOnly then return true end
+	local char = LocalPlayer.Character
+	local tool = char and char:FindFirstChildOfClass("Tool")
+	if not tool then return false end
+	local low = (tool.Name .. " " .. tostring(tool.ToolTip)):lower()
+	return low:find("buddy") or low:find("gun") or low:find("bow") or low:find("rifle") or low:find("pistol") or low:find("kabucha") or low:find("súng")
+end
+
+local function GetSilentTarget()
+	if not State.SilentAim or not IsHoldingBuddyOrGun() then return nil end
+	local cam = Workspace.CurrentCamera
+	local _, _, myHrp = GetCharacterParts(LocalPlayer)
+	if not (cam and myHrp) then return nil end
+
+	local center = Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5)
+	local bestPart, bestScore = nil, math.huge
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer then
+			local char, _, hrp = GetCharacterParts(plr)
+			local head = char and (char:FindFirstChild("Head") or hrp)
+			if hrp and head then
+				local dist3D = (hrp.Position - myHrp.Position).Magnitude
+				if dist3D <= State.AimRange then
+					local pos, onScreen = cam:WorldToViewportPoint(head.Position)
+					if onScreen then
+						local dist2D = (Vector2.new(pos.X, pos.Y) - center).Magnitude
+						if dist2D <= State.AimFOV then
+							local score = dist2D + (dist3D * 0.15)
+							if score < bestScore then
+								bestScore = score
+								bestPart = head
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	return bestPart
+end
+
+task.spawn(function()
+	pcall(function()
+		if not (hookmetamethod and checkcaller) then return end
+		local mouse = LocalPlayer:GetMouse()
+		local oldIndex
+		oldIndex = hookmetamethod(game, "__index", function(self, key)
+			if not checkcaller() and State.SilentAim and self == mouse then
+				local target = GetSilentTarget()
+				if target then
+					if key == "Hit" then return target.CFrame end
+					if key == "Target" then return target end
+				end
+			end
+			return oldIndex(self, key)
+		end)
+	end)
+end)
+
+local function TeleportToEnemy()
+	local plr, _, hrp = GetNearestEnemy(9999)
+	local _, _, myHrp = GetCharacterParts(LocalPlayer)
+	if plr and hrp and myHrp then
+		pcall(function()
+			myHrp.CFrame = hrp.CFrame * CFrame.new(0, 0, 5)
+		end)
+		Notify("Tele Địch", "Đã dịch chuyển tới " .. plr.DisplayName)
+	else
+		Notify("Tele Địch", "Không tìm thấy địch gần đây.")
+	end
+end
+
+local function ApplyFixLag(enable)
+	pcall(function()
+		Lighting.GlobalShadows = not enable
+		if enable then Lighting.FogEnd = 9e9 end
+		for _, obj in ipairs(Workspace:GetDescendants()) do
+			if obj:IsA("BasePart") and enable then
+				obj.Material = Enum.Material.SmoothPlastic
+				obj.Reflectance = 0
+			elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") then
+				obj.Enabled = not enable
+			end
+		end
+		Notify("Fix Lag", enable and "Đã giảm đồ họa tối ưu FPS" or "Đã bật lại đổ bóng")
+	end)
+end
+
+local function PressKey(keyChar)
+	if not VirtualInputManager then return end
+	local code = Enum.KeyCode[tostring(keyChar):upper()]
+	if not code then return end
+	pcall(function()
+		VirtualInputManager:SendKeyEvent(true, code, false, game)
+		task.wait(0.05)
+		VirtualInputManager:SendKeyEvent(false, code, false, game)
+	end)
+end
+
+local function EquipSlot(slotName)
+	local bp = LocalPlayer:FindFirstChild("Backpack")
+	local char, hum = GetCharacterParts(LocalPlayer)
+	if not (bp and char and hum) then return end
+
+	local idx = tonumber(State.Hotbar[slotName]) or 1
+	local tools = {}
+	for _, t in ipairs(bp:GetChildren()) do
+		if t:IsA("Tool") then table.insert(tools, t) end
+	end
+	table.sort(tools, function(a, b) return a.Name < b.Name end)
+	local target = tools[idx]
+	if target then
+		pcall(function() hum:EquipTool(target) end)
+	end
+end
+
+local fovCircle = nil
+local espDrawings = {}
+pcall(function()
+	if Drawing and Drawing.new then
+		fovCircle = Drawing.new("Circle")
+		fovCircle.Thickness = 1.6
+		fovCircle.NumSides = 64
+		fovCircle.Filled = false
+		fovCircle.Color = PALETTE.SECONDARY
+		fovCircle.Visible = false
+	end
+end)
+
+local function ClearEspForPlayer(plr)
+	local char = plr and plr.Character
+	if char then
+		local hl = char:FindFirstChild("TGAIL_HL")
+		if hl then pcall(function() hl:Destroy() end) end
+		local hrp = char:FindFirstChild("HumanoidRootPart")
+		local bb = hrp and hrp:FindFirstChild("TGAIL_BB")
+		if bb then pcall(function() bb:Destroy() end) end
+	end
+	local d = espDrawings[plr]
+	if d then
+		pcall(function() d.Box:Remove() end)
+		pcall(function() d.Line:Remove() end)
+		espDrawings[plr] = nil
+	end
+end
+
+Players.PlayerRemoving:Connect(ClearEspForPlayer)
+
+local function UpdateVisuals()
+	local cam = Workspace.CurrentCamera
+	if not cam then return end
+	local center = Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5)
+
+	if fovCircle then
+		pcall(function()
+			fovCircle.Position = center
+			fovCircle.Radius = State.AimFOV
+			fovCircle.Visible = State.SilentAim and State.ShowFOV
+		end)
+	end
+
+	local _, _, myHrp = GetCharacterParts(LocalPlayer)
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer then
+			local char, hum, hrp = GetCharacterParts(plr)
+			local valid = char and hum and hrp
+
+			local hl = char and char:FindFirstChild("TGAIL_HL")
+			local bb = hrp and hrp:FindFirstChild("TGAIL_BB")
+			if State.ESP_Highlight and valid then
+				if not hl then
+					hl = Instance.new("Highlight")
+					hl.Name = "TGAIL_HL"
+					hl.FillColor = PALETTE.PRIMARY
+					hl.OutlineColor = PALETTE.SECONDARY
+					hl.FillTransparency = 0.7
+					hl.Parent = char
+				end
+				if not bb then
+					bb = Instance.new("BillboardGui")
+					bb.Name = "TGAIL_BB"
+					bb.AlwaysOnTop = true
+					bb.Size = UDim2.new(0, 160, 0, 26)
+					bb.StudsOffset = Vector3.new(0, 3, 0)
+					bb.Parent = hrp
+
+					local lbl = Instance.new("TextLabel")
+					lbl.Name = "Txt"
+					lbl.Size = UDim2.new(1, 0, 1, 0)
+					lbl.BackgroundColor3 = PALETTE.BG_MAIN
+					lbl.BackgroundTransparency = 0.35
+					lbl.TextColor3 = PALETTE.SECONDARY
+					lbl.Font = Enum.Font.GothamBold
+					lbl.TextSize = 11
+					lbl.Parent = bb
+					AddCorner(lbl, 6)
+				end
+				local dist = myHrp and math.floor((hrp.Position - myHrp.Position).Magnitude) or 0
+				bb.Txt.Text = string.format("%s | %dHP | %dm", plr.DisplayName, math.floor(hum.Health), dist)
+			else
+				if hl then pcall(function() hl:Destroy() end) end
+				if bb then pcall(function() bb:Destroy() end) end
+			end
+
+			if Drawing and Drawing.new then
+				pcall(function()
+					local dObj = espDrawings[plr]
+					if not dObj then
+						local box = Drawing.new("Square")
+						box.Thickness = 1.6
+						box.Filled = false
+						box.Color = PALETTE.PRIMARY
+						box.Visible = false
+
+						local line = Drawing.new("Line")
+						line.Thickness = 1.5
+						line.Color = PALETTE.SECONDARY
+						line.Visible = false
+
+						dObj = { Box = box, Line = line }
+						espDrawings[plr] = dObj
+					end
+
+					if valid and (State.ESP_Box or State.ESP_Line) then
+						local pos, onScreen = cam:WorldToViewportPoint(hrp.Position)
+						if onScreen then
+							dObj.Line.From = Vector2.new(center.X, cam.ViewportSize.Y)
+							dObj.Line.To = Vector2.new(pos.X, pos.Y)
+							dObj.Line.Visible = State.ESP_Line
+
+							local scale = math.clamp(1800 / math.max(pos.Z, 1), 18, 120)
+							dObj.Box.Size = Vector2.new(scale * 0.72, scale)
+							dObj.Box.Position = Vector2.new(pos.X - scale * 0.36, pos.Y - scale * 0.5)
+							dObj.Box.Visible = State.ESP_Box
+						else
+							dObj.Box.Visible = false
+							dObj.Line.Visible = false
+						end
+					else
+						dObj.Box.Visible = false
+						dObj.Line.Visible = false
+					end
+				end)
+			end
+		end
+	end
+end
+
+RunService.Heartbeat:Connect(function(dt)
+	pcall(function()
+		local char, hum, hrp = GetCharacterParts(LocalPlayer)
+		if not (char and hum and hrp) then return end
+
+		if State.SpeedEnabled then
+			hum.WalkSpeed = State.WalkSpeed
+			local dir = hum.MoveDirection
+			if dir.Magnitude > 0.05 then
+				local extra = math.clamp((State.WalkSpeed - 16) * 0.22, 0, 18)
+				hrp.CFrame = hrp.CFrame + (dir.Unit * extra * dt)
+			end
+		end
+
+		if State.JumpEnabled then
+			hum.UseJumpPower = true
+			hum.JumpPower = State.JumpPower
+		end
+	end)
+end)
+
+RunService.RenderStepped:Connect(function()
+	pcall(UpdateVisuals)
+end)
+
+task.spawn(function()
+	while true do
+		task.wait(0.18)
+		if State.FastAttack then
+			local tool = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
+			if tool then
+				local _, dist = GetNearestEnemy(State.AttackRange)
+				if dist <= State.AttackRange then
+					pcall(function() tool:Activate() end)
+				end
+			end
+		end
+	end
+end)
+
+task.spawn(function()
+	while true do
+		task.wait(State.MacroDelay)
+		if State.MacroEnabled then
+			for _, slot in ipairs(State.WeaponOrder) do
+				if not State.MacroEnabled then break end
+				EquipSlot(slot)
+				task.wait(0.12)
+				for _, keyChar in ipairs(State.Skills[slot] or {}) do
+					if not State.MacroEnabled then break end
+					PressKey(keyChar)
+					task.wait(State.MacroDelay)
+				end
+			end
+		end
+	end
+end)
+-- TGAIL THAIMOD FREE PVP (Phần 2/2 — Giao diện, Tab Chức năng, Tab Macro, Spinner)
+local function CreateToggleButton(parent, yPos, label, getter, setter, onChange)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, -6, 0, 34)
+	btn.Position = UDim2.new(0, 0, 0, yPos)
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 12
+	btn.TextColor3 = PALETTE.TEXT
+	btn.Parent = parent
+	AddCorner(btn, 9)
+	AddStroke(btn, PALETTE.SECONDARY, 1, 0.35)
+
+	local function refresh()
+		local active = getter()
+		btn.Text = label .. ": " .. (active and "BẬT" or "TẮT")
+		btn.BackgroundColor3 = active and PALETTE.PRIMARY or PALETTE.CARD_BG
+	end
+
+	refresh()
+	btn.MouseButton1Click:Connect(function()
+		local nextVal = not getter()
+		setter(nextVal)
+		refresh()
+		if onChange then onChange(nextVal) end
+	end)
+	return btn
+end
+
+local function CreateNumberInput(parent, yPos, label, getter, setter)
+	local box = Instance.new("TextBox")
+	box.Size = UDim2.new(1, -6, 0, 32)
+	box.Position = UDim2.new(0, 0, 0, yPos)
+	box.BackgroundColor3 = PALETTE.INPUT_BG
+	box.TextColor3 = PALETTE.SECONDARY
+	box.Font = Enum.Font.GothamBold
+	box.TextSize = 12
+	box.ClearTextOnFocus = false
+	box.Parent = parent
+	AddCorner(box, 8)
+
+	local function refresh()
+		box.Text = label .. ": " .. tostring(getter())
+	end
+
+	refresh()
+	box.FocusLost:Connect(function()
+		local num = tonumber(box.Text:match("[%d%.]+"))
+		if num then setter(num) end
+		refresh()
+	end)
+	return box
+end
+
+local function CreateSkillInput(parent, yPos, label, slotKey)
+	local box = Instance.new("TextBox")
+	box.Size = UDim2.new(1, -6, 0, 34)
+	box.Position = UDim2.new(0, 0, 0, yPos)
+	box.BackgroundColor3 = PALETTE.CARD_BG
+	box.TextColor3 = PALETTE.TEXT
+	box.Font = Enum.Font.GothamBold
+	box.TextSize = 12
+	box.ClearTextOnFocus = false
+	box.Parent = parent
+	AddCorner(box, 9)
+
+	local function refresh()
+		box.Text = label .. ": " .. table.concat(State.Skills[slotKey] or {}, ",")
+	end
+
+	refresh()
+	box.FocusLost:Connect(function()
+		local parsed = {}
+		for token in box.Text:gmatch("[%a]+") do
+			local up = token:upper()
+			if up == "Z" or up == "X" or up == "C" or up == "V" or up == "F" then
+				table.insert(parsed, up)
+			end
+		end
+		if #parsed > 0 then
+			State.Skills[slotKey] = parsed
+		end
+		refresh()
+	end)
+	return box
+end
+
+local function OpenMainMenu()
+	ClearOldGuis()
+
+	local gearGui = Instance.new("ScreenGui")
+	gearGui.Name = "TGAIL_GEAR_GUI"
+	MountGui(gearGui, 1000)
+
+	local gearBtn = Instance.new("TextButton")
+	gearBtn.Size = UDim2.new(0, 48, 0, 48)
+	gearBtn.Position = UDim2.new(0, 14, 0.5, -24)
+	gearBtn.BackgroundColor3 = PALETTE.CARD_ALT
+	gearBtn.TextColor3 = PALETTE.SECONDARY
+	gearBtn.Font = Enum.Font.GothamBold
+	gearBtn.TextSize = 20
+	gearBtn.Text = "⚙"
+	gearBtn.Parent = gearGui
+	AddCorner(gearBtn, 999)
+	AddStroke(gearBtn, PALETTE.SECONDARY, 2, 0)
+	MakeDraggable(gearBtn)
+
+	local menuGui = Instance.new("ScreenGui")
+	menuGui.Name = "TGAIL_MENU_GUI"
+	MountGui(menuGui, 999)
+
+	local mainFrame = Instance.new("Frame")
+	mainFrame.Size = UDim2.new(0, 430, 0, 360)
+	mainFrame.Position = UDim2.new(0.5, -215, 0.5, -180)
+	mainFrame.BackgroundColor3 = PALETTE.BG_MAIN
+	mainFrame.Parent = menuGui
+	AddCorner(mainFrame, 16)
+	AddStroke(mainFrame, PALETTE.SECONDARY, 2, 0)
+	MakeDraggable(mainFrame)
+
+	gearBtn.MouseButton1Click:Connect(function()
+		mainFrame.Visible = not mainFrame.Visible
+	end)
+
+	local titleLbl = Instance.new("TextLabel")
+	titleLbl.Size = UDim2.new(1, -24, 0, 28)
+	titleLbl.Position = UDim2.new(0, 12, 0, 8)
+	titleLbl.BackgroundTransparency = 1
+	titleLbl.Text = API_CONFIG.HUB_NAME
+	titleLbl.TextColor3 = PALETTE.SECONDARY
+	titleLbl.Font = Enum.Font.GothamBold
+	titleLbl.TextSize = 16
+	titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+	titleLbl.Parent = mainFrame
+
+	local statusLbl = Instance.new("TextLabel")
+	statusLbl.Size = UDim2.new(1, -24, 0, 18)
+	statusLbl.Position = UDim2.new(0, 12, 0, 34)
+	statusLbl.BackgroundTransparency = 1
+	statusLbl.Text = "Key: " .. State.Key .. " | Zalo: " .. API_CONFIG.ZALO_PHONE
+	statusLbl.TextColor3 = PALETTE.TEXT_SOFT
+	statusLbl.Font = Enum.Font.Gotham
+	statusLbl.TextSize = 11
+	statusLbl.TextXAlignment = Enum.TextXAlignment.Left
+	statusLbl.Parent = mainFrame
+
+	local tab1 = Instance.new("TextButton")
+	tab1.Size = UDim2.new(0.48, -12, 0, 32)
+	tab1.Position = UDim2.new(0, 12, 0, 58)
+	tab1.BackgroundColor3 = PALETTE.PRIMARY
+	tab1.TextColor3 = PALETTE.TEXT
+	tab1.Font = Enum.Font.GothamBold
+	tab1.TextSize = 12
+	tab1.Text = "1. CHỨC NĂNG"
+	tab1.Parent = mainFrame
+	AddCorner(tab1, 9)
+
+	local tab2 = Instance.new("TextButton")
+	tab2.Size = UDim2.new(0.48, -12, 0, 32)
+	tab2.Position = UDim2.new(0.52, 0, 0, 58)
+	tab2.BackgroundColor3 = PALETTE.CARD_BG
+	tab2.TextColor3 = PALETTE.SECONDARY
+	tab2.Font = Enum.Font.GothamBold
+	tab2.TextSize = 12
+	tab2.Text = "2. MACRO CHIÊU"
+	tab2.Parent = mainFrame
+	AddCorner(tab2, 9)
+
+	local page1 = Instance.new("ScrollingFrame")
+	page1.Size = UDim2.new(1, -24, 1, -104)
+	page1.Position = UDim2.new(0, 12, 0, 98)
+	page1.BackgroundTransparency = 1
+	page1.ScrollBarThickness = 4
+	page1.CanvasSize = UDim2.new(0, 0, 0, 620)
+	page1.Parent = mainFrame
+
+	local page2 = Instance.new("ScrollingFrame")
+	page2.Size = page1.Size
+	page2.Position = page1.Position
+	page2.BackgroundTransparency = 1
+	page2.ScrollBarThickness = 4
+	page2.CanvasSize = UDim2.new(0, 0, 0, 340)
+	page2.Visible = false
+	page2.Parent = mainFrame
+
+	CreateToggleButton(page1, 0, "Định vị địch xung quanh", function() return State.Radar end, function(v) State.Radar = v end)
+	CreateToggleButton(page1, 38, "Silent Aim / Buddy", function() return State.SilentAim end, function(v) State.SilentAim = v end)
+	CreateToggleButton(page1, 76, "Chỉ áp Buddy / Súng", function() return State.BuddyOnly end, function(v) State.BuddyOnly = v end)
+	CreateToggleButton(page1, 114, "Hiện vòng FOV", function() return State.ShowFOV end, function(v) State.ShowFOV = v end)
+	CreateNumberInput(page1, 152, "Bán kính FOV", function() return State.AimFOV end, function(v) State.AimFOV = math.clamp(v, 50, 600) end)
+	CreateToggleButton(page1, 188, "ESP Highlight + Tag", function() return State.ESP_Highlight end, function(v) State.ESP_Highlight = v end)
+	CreateToggleButton(page1, 226, "Định vị Box (Khung)", function() return State.ESP_Box end, function(v) State.ESP_Box = v end)
+	CreateToggleButton(page1, 264, "Định vị Line (Tia nối)", function() return State.ESP_Line end, function(v) State.ESP_Line = v end)
+	CreateToggleButton(page1, 302, "Đánh nhanh phạm vi", function() return State.FastAttack end, function(v) State.FastAttack = v end)
+
+	local teleBtn = Instance.new("TextButton")
+	teleBtn.Size = UDim2.new(1, -6, 0, 34)
+	teleBtn.Position = UDim2.new(0, 0, 0, 340)
+	teleBtn.BackgroundColor3 = PALETTE.SECONDARY
+	teleBtn.TextColor3 = PALETTE.BG_MAIN
+	teleBtn.Font = Enum.Font.GothamBold
+	teleBtn.TextSize = 12
+	teleBtn.Text = "Tele lại địch gần nhất"
+	teleBtn.Parent = page1
+	AddCorner(teleBtn, 9)
+	teleBtn.MouseButton1Click:Connect(TeleportToEnemy)
+
+	CreateToggleButton(page1, 378, "Chạy nhanh (Fix)", function() return State.SpeedEnabled end, function(v) State.SpeedEnabled = v end)
+	CreateNumberInput(page1, 416, "WalkSpeed", function() return State.WalkSpeed end, function(v) State.WalkSpeed = math.clamp(v, 16, 150) end)
+	CreateToggleButton(page1, 452, "Nhảy cao", function() return State.JumpEnabled end, function(v) State.JumpEnabled = v end)
+	CreateNumberInput(page1, 490, "JumpPower", function() return State.JumpPower end, function(v) State.JumpPower = math.clamp(v, 50, 260) end)
+	CreateToggleButton(page1, 526, "Fix Lag / Giảm đồ họa", function() return State.FixLag end, function(v) State.FixLag = v end, ApplyFixLag)
+
+	local radarBox = Instance.new("TextLabel")
+	radarBox.Size = UDim2.new(1, -6, 0, 56)
+	radarBox.Position = UDim2.new(0, 0, 0, 564)
+	radarBox.BackgroundColor3 = PALETTE.CARD_BG
+	radarBox.TextColor3 = PALETTE.SECONDARY
+	radarBox.Font = Enum.Font.GothamBold
+	radarBox.TextSize = 11
+	radarBox.TextWrapped = true
+	radarBox.Text = "Đang quét địch..."
+	radarBox.Parent = page1
+	AddCorner(radarBox, 9)
+
+	CreateToggleButton(page2, 0, "Macro Chiêu (Trái → Kiếm → Súng)", function() return State.MacroEnabled end, function(v) State.MacroEnabled = v end)
+	CreateSkillInput(page2, 38, "Chiêu Trái", "Fruit")
+	CreateSkillInput(page2, 76, "Chiêu Kiếm", "Sword")
+	CreateSkillInput(page2, 114, "Chiêu Súng", "Gun")
+	CreateNumberInput(page2, 152, "Slot Trái (1-9)", function() return State.Hotbar.Fruit end, function(v) State.Hotbar.Fruit = math.clamp(math.floor(v), 1, 9) end)
+	CreateNumberInput(page2, 188, "Slot Kiếm (1-9)", function() return State.Hotbar.Sword end, function(v) State.Hotbar.Sword = math.clamp(math.floor(v), 1, 9) end)
+	CreateNumberInput(page2, 224, "Slot Súng (1-9)", function() return State.Hotbar.Gun end, function(v) State.Hotbar.Gun = math.clamp(math.floor(v), 1, 9) end)
+	CreateNumberInput(page2, 260, "Delay Chiêu (s)", function() return State.MacroDelay end, function(v) State.MacroDelay = math.clamp(v, 0.1, 2.0) end)
+
+	local zaloBtn = Instance.new("TextButton")
+	zaloBtn.Size = UDim2.new(1, -6, 0, 32)
+	zaloBtn.Position = UDim2.new(0, 0, 0, 298)
+	zaloBtn.BackgroundColor3 = PALETTE.CARD_ALT
+	zaloBtn.TextColor3 = PALETTE.SECONDARY
+	zaloBtn.Font = Enum.Font.GothamBold
+	zaloBtn.TextSize = 11
+	zaloBtn.Text = "Mua Key / Hỗ trợ Zalo: " .. API_CONFIG.ZALO_PHONE
+	zaloBtn.Parent = page2
+	AddCorner(zaloBtn, 8)
+	zaloBtn.MouseButton1Click:Connect(function()
+		if setclipboard then pcall(setclipboard, API_CONFIG.ZALO_URL) end
+		Notify("Zalo Hỗ Trợ", "Đã copy link Zalo " .. API_CONFIG.ZALO_PHONE)
+	end)
+
+	tab1.MouseButton1Click:Connect(function()
+		page1.Visible = true
+		page2.Visible = false
+		tab1.BackgroundColor3 = PALETTE.PRIMARY
+		tab2.BackgroundColor3 = PALETTE.CARD_BG
+	end)
+
+	tab2.MouseButton1Click:Connect(function()
+		page1.Visible = false
+		page2.Visible = true
+		tab2.BackgroundColor3 = PALETTE.PRIMARY
+		tab1.BackgroundColor3 = PALETTE.CARD_BG
+	end)
+
+	task.spawn(function()
+		while menuGui.Parent do
+			local elapsed = FormatElapsed(os.time() - State.StartedAt)
+			statusLbl.Text = "Chạy: " .. elapsed .. " | Key: " .. State.Key
+			if State.Radar then
+				local _, _, myHrp = GetCharacterParts(LocalPlayer)
+				local list = {}
+				for _, plr in ipairs(Players:GetPlayers()) do
+					if plr ~= LocalPlayer then
+						local _, _, hrp = GetCharacterParts(plr)
+						if hrp and myHrp then
+							table.insert(list, {
+								name = plr.DisplayName,
+								dist = math.floor((hrp.Position - myHrp.Position).Magnitude),
+							})
+						end
+					end
+				end
+				table.sort(list, function(a, b) return a.dist < b.dist end)
+				if #list == 0 then
+					radarBox.Text = "Không có địch xung quanh"
+				else
+					local lines = {}
+					for i = 1, math.min(3, #list) do
+						table.insert(lines, string.format("%d. %s (%dm)", i, list[i].name, list[i].dist))
+					end
+					radarBox.Text = table.concat(lines, "\n")
+				end
+			else
+				radarBox.Text = "Định vị địch: TẮT"
+			end
+			task.wait(1)
+		end
+	end)
+end
+
+local function StartWithSpinner()
+	ClearOldGuis()
+
+	local loadGui = Instance.new("ScreenGui")
+	loadGui.Name = "TGAIL_LOAD_GUI"
+	MountGui(loadGui, 1001)
+
+	local ring = Instance.new("Frame")
+	ring.Size = UDim2.new(0, 66, 0, 66)
+	ring.Position = UDim2.new(0.5, -33, 0.5, -33)
+	ring.BackgroundColor3 = PALETTE.BG_MAIN
+	ring.Parent = loadGui
+	AddCorner(ring, 999)
+	AddStroke(ring, PALETTE.SECONDARY, 4, 0)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, 0, 1, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = "PVP"
+	lbl.TextColor3 = PALETTE.SECONDARY
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 14
+	lbl.Parent = ring
+
+	local conn = RunService.RenderStepped:Connect(function(dt)
+		ring.Rotation = (ring.Rotation + dt * 360) % 360
+	end)
+
+	task.delay(0.5, function()
+		pcall(function() conn:Disconnect() end)
+		pcall(function() loadGui:Destroy() end)
+		local ok, err = pcall(OpenMainMenu)
+		if not ok then
+			warn("[TGAIL OpenMainMenu] " .. tostring(err))
+		end
+	end)
+end
+
+StartWithSpinner()
