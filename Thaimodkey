@@ -1,4 +1,4 @@
--- TGAIL THAIMOD FREE PVP (Bản gọn ưu tiên bật lên chắc chắn)
+-- TGAIL THAIMOD FREE PVP (Nâng cấp: Silent Aim/Buddy, Speed Fix, Radar Box/Line/ESP, Fix Lag, Macro)
 local CFG = {
 	TITLE = "TGAIL THAIMOD FREE PVP",
 	KEY = "THAIMOD_FREEPVP",
@@ -14,6 +14,8 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local StarterGui = game:GetService("StarterGui")
+local Lighting = game:GetService("Lighting")
+local Workspace = game:GetService("Workspace")
 
 local LP = Players.LocalPlayer
 while not LP do
@@ -23,18 +25,25 @@ end
 
 local VIM = nil
 pcall(function() VIM = game:GetService("VirtualInputManager") end)
+local HAS_DRAWING = (Drawing and Drawing.new) ~= nil
 
 local State = {
 	Radar = true,
-	ESP = false,
-	AimBuddy = false,
+	ESP_Highlight = false,
+	ESP_Box = false,
+	ESP_Line = false,
+	SilentAim = true,
+	BuddyOnly = true, -- Ưu tiên khi cầm súng/Buddy/đạn tầm xa; tắt nếu muốn áp mọi vũ khí
 	AimFOV = 220,
+	ShowFOV = true,
+	AimRange = 550,
 	FastAttack = false,
 	AttackRange = 65,
 	SpeedOn = false,
-	WalkSpeed = 32,
+	WalkSpeed = 48,
 	JumpOn = false,
-	JumpPower = 90,
+	JumpPower = 95,
+	FixLag = false,
 	MacroOn = false,
 	MacroDelay = 0.35,
 	Hotbar = { Fruit = 1, Sword = 2, Gun = 3 },
@@ -54,12 +63,8 @@ end
 
 local function MountGui(gui)
 	local ok = false
-	if gethui then
-		ok = pcall(function() gui.Parent = gethui() end)
-	end
-	if not ok then
-		ok = pcall(function() gui.Parent = game:GetService("CoreGui") end)
-	end
+	if gethui then ok = pcall(function() gui.Parent = gethui() end) end
+	if not ok then ok = pcall(function() gui.Parent = game:GetService("CoreGui") end) end
 	if not ok then
 		pcall(function()
 			local pg = LP:FindFirstChildOfClass("PlayerGui") or LP:WaitForChild("PlayerGui", 5)
@@ -70,12 +75,10 @@ end
 
 local function ClearOld()
 	local roots = { game:GetService("CoreGui"), LP:FindFirstChildOfClass("PlayerGui") }
-	if gethui then
-		pcall(function() table.insert(roots, gethui()) end)
-	end
+	if gethui then pcall(function() table.insert(roots, gethui()) end) end
 	for _, r in ipairs(roots) do
 		if r then
-			for _, name in ipairs({ "TGAIL_PVP_ROOT", "TGAIL_PVP_BTN", "TGAIL_PVP_KEY", "TGAIL_PVP_LOAD" }) do
+			for _, name in ipairs({ "TGAIL_PVP_ROOT", "TGAIL_PVP_BTN", "TGAIL_PVP_LOAD" }) do
 				local old = r:FindFirstChild(name)
 				if old then pcall(function() old:Destroy() end) end
 			end
@@ -129,6 +132,69 @@ local function GetEnemy(maxDist)
 	return bestPlr, bestDist, bestRoot
 end
 
+local function IsHoldingBuddyOrGun()
+	if not State.BuddyOnly then return true end
+	local tool = LP.Character and LP.Character:FindFirstChildOfClass("Tool")
+	if not tool then return false end
+	local n = (tool.Name .. " " .. tostring(tool.ToolTip)):lower()
+	return n:find("buddy") or n:find("gun") or n:find("bow") or n:find("rifle") or n:find("pistol") or n:find("kabucha") or n:find("súng")
+end
+
+local function GetSilentTarget()
+	if not State.SilentAim or not IsHoldingBuddyOrGun() then return nil end
+	local cam = Workspace.CurrentCamera
+	local myRoot = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+	if not (cam and myRoot) then return nil end
+
+	local center = Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5)
+	local bestPart, bestScore = nil, math.huge
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LP and plr.Character then
+			local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+			local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
+			local head = plr.Character:FindFirstChild("Head") or hrp
+			if hum and hum.Health > 0 and hrp and head then
+				local dist3D = (hrp.Position - myRoot.Position).Magnitude
+				if dist3D <= State.AimRange then
+					local pos, onScreen = cam:WorldToViewportPoint(head.Position)
+					if onScreen then
+						local d2D = (Vector2.new(pos.X, pos.Y) - center).Magnitude
+						if d2D <= State.AimFOV then
+							local score = d2D + (dist3D * 0.15)
+							if score < bestScore then
+								bestScore = score
+								bestPart = head
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	return bestPart
+end
+
+-- Hook Silent Aim (nếu executor hỗ trợ hookmetamethod)
+pcall(function()
+	if not hookmetamethod then return end
+	local mouse = LP:GetMouse()
+	local oldIndex
+	oldIndex = hookmetamethod(game, "__index", function(self, k)
+		if not checkcaller() and State.SilentAim and self == mouse then
+			local target = GetSilentTarget()
+			if target then
+				if k == "Hit" then
+					return target.CFrame
+				elseif k == "Target" then
+					return target
+				end
+			end
+		end
+		return oldIndex(self, k)
+	end)
+end)
+
 local function TeleEnemy()
 	local plr, _, hrp = GetEnemy(9999)
 	local myRoot = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
@@ -138,6 +204,35 @@ local function TeleEnemy()
 	else
 		Notify("Tele", "Không có địch gần đây")
 	end
+end
+
+local function ApplyFixLag(enable)
+	pcall(function()
+		if enable then
+			Lighting.GlobalShadows = false
+			Lighting.FogEnd = 9e9
+			for _, v in ipairs(Lighting:GetChildren()) do
+				if v:IsA("PostEffect") or v:IsA("Atmosphere") then
+					pcall(function() v.Enabled = false end)
+				end
+			end
+			for _, obj in ipairs(Workspace:GetDescendants()) do
+				if obj:IsA("BasePart") then
+					obj.Material = Enum.Material.SmoothPlastic
+					obj.Reflectance = 0
+				elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") then
+					obj.Enabled = false
+				end
+			end
+			if settings and settings().Rendering then
+				settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+			end
+			Notify("Fix Lag", "Đã giảm đồ họa để tối ưu FPS")
+		else
+			Lighting.GlobalShadows = true
+			Notify("Fix Lag", "Đã bật lại đổ bóng cơ bản")
+		end
+	end)
 end
 
 local function PressKey(k)
@@ -163,22 +258,84 @@ local function EquipSlot(slotName)
 	end
 	table.sort(tools, function(a, b) return a.Name < b.Name end)
 	local target = tools[idx]
-	if target then
-		pcall(function() hum:EquipTool(target) end)
+	if target then pcall(function() hum:EquipTool(target) end) end
+end
+
+-- Drawing FOV + Box + Line
+local fovCircle = nil
+local espDrawings = {}
+if HAS_DRAWING then
+	pcall(function()
+		fovCircle = Drawing.new("Circle")
+		fovCircle.Thickness = 1.6
+		fovCircle.NumSides = 64
+		fovCircle.Filled = false
+		fovCircle.Color = CFG.GOLD
+		fovCircle.Transparency = 0.85
+		fovCircle.Visible = false
+	end)
+end
+
+local function GetOrCreateDrawing(plr)
+	if not HAS_DRAWING then return nil end
+	if espDrawings[plr] then return espDrawings[plr] end
+	local box = Drawing.new("Square")
+	box.Thickness = 1.6
+	box.Filled = false
+	box.Color = CFG.RED
+	box.Visible = false
+
+	local line = Drawing.new("Line")
+	line.Thickness = 1.5
+	line.Color = CFG.GOLD
+	line.Visible = false
+
+	espDrawings[plr] = { Box = box, Line = line }
+	return espDrawings[plr]
+end
+
+local function HideAllDrawings()
+	if fovCircle then fovCircle.Visible = false end
+	for _, d in pairs(espDrawings) do
+		pcall(function()
+			d.Box.Visible = false
+			d.Line.Visible = false
+		end)
 	end
 end
 
--- ESP (Highlight + Tag)
-local function UpdateESP()
+Players.PlayerRemoving:Connect(function(plr)
+	local d = espDrawings[plr]
+	if d then
+		pcall(function() d.Box:Remove() end)
+		pcall(function() d.Line:Remove() end)
+		espDrawings[plr] = nil
+	end
+end)
+
+local function UpdateVisuals()
+	local cam = Workspace.CurrentCamera
+	if not cam then return end
+	local center = Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5)
+
+	if fovCircle then
+		fovCircle.Position = center
+		fovCircle.Radius = State.AimFOV
+		fovCircle.Visible = State.SilentAim and State.ShowFOV
+	end
+
 	local myRoot = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= LP and plr.Character then
+		if plr ~= LP then
 			local char = plr.Character
-			local hrp = char:FindFirstChild("HumanoidRootPart")
-			local hum = char:FindFirstChildOfClass("Humanoid")
-			local hl = char:FindFirstChild("TGAIL_HL")
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local valid = char and hrp and hum and hum.Health > 0
+
+			-- Highlight + Tag
+			local hl = char and char:FindFirstChild("TGAIL_HL")
 			local bb = hrp and hrp:FindFirstChild("TGAIL_BB")
-			if State.ESP and hrp and hum and hum.Health > 0 then
+			if State.ESP_Highlight and valid then
 				if not hl then
 					hl = Instance.new("Highlight")
 					hl.Name = "TGAIL_HL"
@@ -191,7 +348,7 @@ local function UpdateESP()
 					bb = Instance.new("BillboardGui")
 					bb.Name = "TGAIL_BB"
 					bb.AlwaysOnTop = true
-					bb.Size = UDim2.new(0, 150, 0, 26)
+					bb.Size = UDim2.new(0, 154, 0, 26)
 					bb.StudsOffset = Vector3.new(0, 3, 0)
 					bb.Parent = hrp
 					local tl = Instance.new("TextLabel")
@@ -210,37 +367,71 @@ local function UpdateESP()
 				if hl then pcall(function() hl:Destroy() end) end
 				if bb then pcall(function() bb:Destroy() end) end
 			end
+
+			-- Box & Line
+			local dObj = GetOrCreateDrawing(plr)
+			if dObj then
+				if valid and (State.ESP_Box or State.ESP_Line) then
+					local pos, onScreen = cam:WorldToViewportPoint(hrp.Position)
+					if onScreen then
+						if State.ESP_Line then
+							dObj.Line.From = Vector2.new(center.X, cam.ViewportSize.Y)
+							dObj.Line.To = Vector2.new(pos.X, pos.Y)
+							dObj.Line.Visible = true
+						else
+							dObj.Line.Visible = false
+						end
+						if State.ESP_Box then
+							local scale = math.clamp(1800 / math.max(pos.Z, 1), 18, 120)
+							dObj.Box.Size = Vector2.new(scale * 0.72, scale)
+							dObj.Box.Position = Vector2.new(pos.X - (scale * 0.36), pos.Y - (scale * 0.5))
+							dObj.Box.Visible = true
+						else
+							dObj.Box.Visible = false
+						end
+					else
+						dObj.Box.Visible = false
+						dObj.Line.Visible = false
+					end
+				else
+					dObj.Box.Visible = false
+					dObj.Line.Visible = false
+				end
+			end
 		end
 	end
 end
 
--- Vòng lặp chính: Aim Buddy (khóa hướng camera mượt), ESP, Move, FastAttack, Macro
-RunService.RenderStepped:Connect(function()
-	local cam = workspace.CurrentCamera
-	if State.AimBuddy and cam then
-		local _, dist, hrp = GetEnemy(State.AimFOV)
-		if hrp and dist <= State.AimFOV then
-			pcall(function()
-				cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(cam.CFrame.Position, hrp.Position), 0.22)
-			end)
+-- Chạy nhanh thật sự (WalkSpeed + CFrame nudge nhẹ theo MoveDirection)
+RunService.Heartbeat:Connect(function(dt)
+	pcall(function()
+		local char = LP.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if not (hum and hrp) then return end
+
+		if State.SpeedOn then
+			hum.WalkSpeed = State.WalkSpeed
+			local dir = hum.MoveDirection
+			if dir.Magnitude > 0.05 then
+				local extra = math.clamp((State.WalkSpeed - 16) * 0.22, 0, 18)
+				hrp.CFrame = hrp.CFrame + (dir.Unit * extra * dt)
+			end
 		end
-	end
-	pcall(UpdateESP)
+		if State.JumpOn then
+			hum.UseJumpPower = true
+			hum.JumpPower = State.JumpPower
+		end
+	end)
+end)
+
+RunService.RenderStepped:Connect(function()
+	pcall(UpdateVisuals)
 end)
 
 task.spawn(function()
 	while true do
-		task.wait(0.2)
-		pcall(function()
-			local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
-			if hum then
-				if State.SpeedOn then hum.WalkSpeed = State.WalkSpeed end
-				if State.JumpOn then
-					hum.UseJumpPower = true
-					hum.JumpPower = State.JumpPower
-				end
-			end
-		end)
+		task.wait(0.18)
 		if State.FastAttack then
 			local tool = LP.Character and LP.Character:FindFirstChildOfClass("Tool")
 			if tool then
@@ -300,8 +491,8 @@ local function OpenMenu()
 	MountGui(gui)
 
 	local frame = Instance.new("Frame")
-	frame.Size = UDim2.new(0, 420, 0, 330)
-	frame.Position = UDim2.new(0.5, -210, 0.5, -165)
+	frame.Size = UDim2.new(0, 430, 0, 355)
+	frame.Position = UDim2.new(0.5, -215, 0.5, -177)
 	frame.BackgroundColor3 = CFG.BG
 	frame.Parent = gui
 	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 14)
@@ -363,7 +554,7 @@ local function OpenMenu()
 	p1.Position = UDim2.new(0, 10, 0, 88)
 	p1.BackgroundTransparency = 1
 	p1.ScrollBarThickness = 4
-	p1.CanvasSize = UDim2.new(0, 0, 0, 420)
+	p1.CanvasSize = UDim2.new(0, 0, 0, 620)
 	p1.Parent = frame
 
 	local p2 = Instance.new("ScrollingFrame")
@@ -375,9 +566,9 @@ local function OpenMenu()
 	p2.Visible = false
 	p2.Parent = frame
 
-	local function AddToggle(parent, y, text, getFn, setFn)
+	local function AddToggle(parent, y, text, getFn, setFn, onChange)
 		local b = Instance.new("TextButton")
-		b.Size = UDim2.new(1, -6, 0, 34)
+		b.Size = UDim2.new(1, -6, 0, 32)
 		b.Position = UDim2.new(0, 0, 0, y)
 		b.Font = Enum.Font.GothamBold
 		b.TextSize = 12
@@ -391,8 +582,10 @@ local function OpenMenu()
 		end
 		draw()
 		b.MouseButton1Click:Connect(function()
-			setFn(not getFn())
+			local nv = not getFn()
+			setFn(nv)
 			draw()
+			if onChange then onChange(nv) end
 		end)
 	end
 
@@ -415,14 +608,19 @@ local function OpenMenu()
 		end)
 	end
 
-	AddToggle(p1, 0, "Định vị địch xung quanh", function() return State.Radar end, function(v) State.Radar = v end)
-	AddToggle(p1, 40, "Aim Buddy (Khoá hướng)", function() return State.AimBuddy end, function(v) State.AimBuddy = v end)
-	AddToggle(p1, 80, "Nhìn địch (ESP)", function() return State.ESP end, function(v) State.ESP = v end)
-	AddToggle(p1, 120, "Đánh nhanh phạm vi", function() return State.FastAttack end, function(v) State.FastAttack = v end)
+	AddToggle(p1, 0, "Silent Aim / Buddy", function() return State.SilentAim end, function(v) State.SilentAim = v end)
+	AddToggle(p1, 36, "Chỉ áp Buddy / Súng", function() return State.BuddyOnly end, function(v) State.BuddyOnly = v end)
+	AddToggle(p1, 72, "Hiện vòng FOV", function() return State.ShowFOV end, function(v) State.ShowFOV = v end)
+	AddNum(p1, 108, "Bán kính FOV", function() return State.AimFOV end, function(v) State.AimFOV = math.clamp(v, 50, 600) end)
+
+	AddToggle(p1, 144, "ESP Highlight + Tag", function() return State.ESP_Highlight end, function(v) State.ESP_Highlight = v end)
+	AddToggle(p1, 180, "Định vị Box (Khung)", function() return State.ESP_Box end, function(v) State.ESP_Box = v end)
+	AddToggle(p1, 216, "Định vị Line (Tia nối)", function() return State.ESP_Line end, function(v) State.ESP_Line = v end)
+	AddToggle(p1, 252, "Đánh nhanh phạm vi", function() return State.FastAttack end, function(v) State.FastAttack = v end)
 
 	local tele = Instance.new("TextButton")
-	tele.Size = UDim2.new(1, -6, 0, 34)
-	tele.Position = UDim2.new(0, 0, 0, 160)
+	tele.Size = UDim2.new(1, -6, 0, 32)
+	tele.Position = UDim2.new(0, 0, 0, 288)
 	tele.BackgroundColor3 = CFG.GOLD
 	tele.TextColor3 = CFG.BG
 	tele.Font = Enum.Font.GothamBold
@@ -432,14 +630,15 @@ local function OpenMenu()
 	Instance.new("UICorner", tele).CornerRadius = UDim.new(0, 8)
 	tele.MouseButton1Click:Connect(TeleEnemy)
 
-	AddToggle(p1, 200, "Chạy nhanh", function() return State.SpeedOn end, function(v) State.SpeedOn = v end)
-	AddNum(p1, 238, "WalkSpeed", function() return State.WalkSpeed end, function(v) State.WalkSpeed = math.clamp(v, 16, 150) end)
-	AddToggle(p1, 272, "Nhảy cao", function() return State.JumpOn end, function(v) State.JumpOn = v end)
-	AddNum(p1, 310, "JumpPower", function() return State.JumpPower end, function(v) State.JumpPower = math.clamp(v, 50, 260) end)
+	AddToggle(p1, 324, "Chạy nhanh (Fix)", function() return State.SpeedOn end, function(v) State.SpeedOn = v end)
+	AddNum(p1, 360, "WalkSpeed", function() return State.WalkSpeed end, function(v) State.WalkSpeed = math.clamp(v, 16, 150) end)
+	AddToggle(p1, 394, "Nhảy cao", function() return State.JumpOn end, function(v) State.JumpOn = v end)
+	AddNum(p1, 430, "JumpPower", function() return State.JumpPower end, function(v) State.JumpPower = math.clamp(v, 50, 260) end)
+	AddToggle(p1, 464, "Fix Lag / Giảm đồ họa", function() return State.FixLag end, function(v) State.FixLag = v end, ApplyFixLag)
 
 	local radarLbl = Instance.new("TextLabel")
-	radarLbl.Size = UDim2.new(1, -6, 0, 62)
-	radarLbl.Position = UDim2.new(0, 0, 0, 346)
+	radarLbl.Size = UDim2.new(1, -6, 0, 74)
+	radarLbl.Position = UDim2.new(0, 0, 0, 504)
 	radarLbl.BackgroundColor3 = CFG.PANEL
 	radarLbl.TextColor3 = CFG.GOLD
 	radarLbl.Font = Enum.Font.GothamBold
@@ -466,16 +665,40 @@ local function OpenMenu()
 	task.spawn(function()
 		while gui.Parent do
 			local run = os.time() - State.Started
-			local plr, d = GetEnemy(3000)
 			info.Text = string.format("Chạy: %02d:%02d | Key: %s", math.floor(run / 60), run % 60, CFG.KEY)
-			radarLbl.Text = State.Radar and (plr and string.format("Địch: %s (%dm)", plr.DisplayName, math.floor(d)) or "Không có địch") or "Radar: TẮT"
+			if State.Radar then
+				local myRoot = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+				local list = {}
+				for _, plr in ipairs(Players:GetPlayers()) do
+					if plr ~= LP and plr.Character then
+						local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
+						local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+						if hrp and hum and hum.Health > 0 and myRoot then
+							table.insert(list, { name = plr.DisplayName, d = math.floor((hrp.Position - myRoot.Position).Magnitude) })
+						end
+					end
+				end
+				table.sort(list, function(a, b) return a.d < b.d end)
+				if #list == 0 then
+					radarLbl.Text = "Không có địch xung quanh"
+				else
+					local lines = {}
+					for i = 1, math.min(3, #list) do
+						table.insert(lines, string.format("%d. %s (%dm)", i, list[i].name, list[i].d))
+					end
+					radarLbl.Text = table.concat(lines, "\n")
+				end
+			else
+				radarLbl.Text = "Radar: TẮT"
+			end
 			task.wait(1)
 		end
 	end)
 end
 
--- Vòng tròn xoay load ngắn rồi mở thẳng menu
+-- Vòng tròn xoay load rồi mở menu
 ClearOld()
+HideAllDrawings()
 local loadGui = Instance.new("ScreenGui")
 loadGui.Name = "TGAIL_PVP_LOAD"
 MountGui(loadGui)
@@ -494,8 +717,4 @@ local conn = RunService.RenderStepped:Connect(function(dt)
 	ring.Rotation = (ring.Rotation + dt * 360) % 360
 end)
 
-task.delay(0.8, function()
-	conn:Disconnect()
-	pcall(function() loadGui:Destroy() end)
-	OpenMenu()
-end)
+task
